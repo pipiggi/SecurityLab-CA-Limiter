@@ -1,3 +1,11 @@
+SecurityLab CA Limiter 0.2.0
+
+Windows: Chrome, Edge и Brave
+
+Команда Setup.cmd без аргументов выбирает Chrome. В терминале из распакованной папки используйте .\Setup.cmd -Browser Edge или .\Setup.cmd -Browser Brave. Для отката передайте тот же -Browser в .\Undo.cmd. Для каждого браузера откройте его страницу правил (chrome://policy, edge://policy либо brave://policy) и нажмите «Повторно загрузить правила». Проверьте статус OK обеих политик и значение false у CAPlatformIntegrationEnabled. Edge требует версию 133+ и профиль без входа с личной учётной записью Microsoft. Для Chrome и Brave требуется Chromium 132+.
+
+В версии 0.2.0 на Windows 11 проверены установка и откат для Chrome 158, Edge 158 и Brave на Chromium 159. Ниже приведены результаты испытаний предыдущей версии 0.1.0.
+
 SecurityLab CA Limiter — предварительная версия
 Windows 10/11, Google Chrome 132+, Windows PowerShell 5.1.
 

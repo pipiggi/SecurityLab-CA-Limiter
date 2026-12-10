@@ -1,12 +1,20 @@
-﻿param([switch]$Undo)
+﻿param([switch]$Undo, [ValidateSet('Chrome','Edge','Brave')][string]$Browser = 'Chrome', [switch]$NoOpen)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-$regPath = 'HKCU:\Software\Policies\Google\Chrome'
+$targets = @{
+    Chrome = @('Google\Chrome', 'Google\Chrome\Application\chrome.exe', 'chrome://policy', 132)
+    Edge   = @('Microsoft\Edge', 'Microsoft\Edge\Application\msedge.exe', 'edge://policy', 133)
+    Brave  = @('BraveSoftware\Brave', 'BraveSoftware\Brave-Browser\Application\brave.exe', 'brave://policy', 132)
+}
+$target = $targets[$Browser]
+$subpath = 'Software\Policies\' + $target[0]
+$regPath = 'HKCU:\' + $subpath
 $names = @('CACertificatesWithConstraints','CAPlatformIntegrationEnabled')
 $stateDir = Join-Path $env:LOCALAPPDATA 'SecurityLab-CA-Limiter'
+if ($Browser -ne 'Chrome') { $stateDir = Join-Path $stateDir $Browser }
 $stateFile = Join-Path $stateDir 'rollback.json'
-$url = 'https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt'
-$pin = 'D26D2D0231B7C39F92CC738512BA54103519E4405D68B5BD703E9788CA8ECF31'
+$config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'config/policy.json') -Raw | ConvertFrom-Json
+$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 
 function Read-Value($Path, $Name) {
     if (Test-Path -LiteralPath $Path) {
@@ -16,7 +24,7 @@ function Read-Value($Path, $Name) {
     return $null
 }
 function Open-Policy($Chrome) {
-    try { Start-Process -FilePath $Chrome -ArgumentList 'chrome://policy' } catch { Write-Host 'Откройте chrome://policy вручную.' }
+    try { Start-Process -FilePath $Chrome -ArgumentList $target[2] } catch { Write-Host ('Откройте ' + $target[2]) }
 }
 function Restore-OwnValues($State) {
     $expected = @{'CACertificatesWithConstraints' = [string]$State.Json; 'CAPlatformIntegrationEnabled' = 0}
@@ -30,40 +38,25 @@ function Restore-OwnValues($State) {
     }
     Remove-Item -LiteralPath $stateFile
 }
-function Get-Chrome {
+function Get-BrowserExecutable {
     $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)
     foreach ($r in $roots) {
         if ($r) {
-            $candidate = Join-Path $r 'Google\Chrome\Application\chrome.exe'
+            $candidate = Join-Path $r $target[1]
             if (Test-Path -LiteralPath $candidate) { return $candidate }
         }
     }
-    throw 'Google Chrome не найден в стандартных каталогах.'
+    throw "$Browser не найден в стандартных каталогах."
 }
 function Get-RootCertificate {
-    # First reuse a copy already installed in Windows, but only if its DER hash matches.
+    $file = Join-Path $PSScriptRoot 'config/root.pem'
+    $pem = [IO.File]::ReadAllText($file)
+    $der = [Convert]::FromBase64String(($pem -replace '-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s',''))
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        foreach ($store in @('Cert:\CurrentUser\Root','Cert:\LocalMachine\Root')) {
-            foreach ($c in (Get-ChildItem -Path $store)) {
-                $hash = [BitConverter]::ToString($sha.ComputeHash($c.RawData)).Replace('-','')
-                if ($hash -eq $pin) { return $c }
-            }
-        }
-        $tmp = [IO.Path]::GetTempFileName()
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $tmp -TimeoutSec 30 -MaximumRedirection 0
-            $bytes = [IO.File]::ReadAllBytes($tmp)
-            if ($bytes.Length -gt 65536) { throw 'Неожиданный размер файла сертификата.' }
-            $text = [Text.Encoding]::ASCII.GetString($bytes)
-            if ($text -match '(?s)-----BEGIN CERTIFICATE-----\s*(.*?)\s*-----END CERTIFICATE-----') {
-                $bytes = [Convert]::FromBase64String(($Matches[1] -replace '\s',''))
-            }
-            $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')
-            if ($hash -ne $pin) { throw 'SHA-256 не совпадает. Сертификат не принят.' }
-            return [Security.Cryptography.X509Certificates.X509Certificate2]::new([byte[]]$bytes)
-        } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        $hash = [BitConverter]::ToString($sha.ComputeHash($der)).Replace('-','')
+        if ($hash -cne $config.sha256) { throw 'SHA-256 не совпадает. Сертификат не принят.' }
+        return [Security.Cryptography.X509Certificates.X509Certificate2]::new([byte[]]$der)
     } finally { $sha.Dispose() }
 }
 try {
@@ -71,33 +64,34 @@ try {
         if (!(Test-Path -LiteralPath $stateFile)) { throw 'Нет данных для отката.' }
         $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
         Restore-OwnValues $state
-        Write-Host 'Добавленные скриптом параметры удалены. Перезапустите Chrome.' -ForegroundColor Green
+        Write-Host 'Добавленные скриптом параметры удалены. Перезапустите браузер.' -ForegroundColor Green
         exit 0
     }
-    $chrome = Get-Chrome
-    if ((Get-Item -LiteralPath $chrome).VersionInfo.FileMajorPart -lt 132) { throw 'Нужен Chrome 132 или новее. Обновите браузер.' }
-    if (Test-Path -LiteralPath $stateFile) { throw 'Настройка уже выполнялась. Сначала запустите Undo.cmd.' }
+    $chrome = Get-BrowserExecutable
+    if ((Get-Item -LiteralPath $chrome).VersionInfo.FileMajorPart -lt $target[3]) { throw "$Browser требует версию Chromium $($target[3]) или новее." }
+    if (Test-Path -LiteralPath $stateFile) { throw 'Настройка уже выполнялась. Сначала запустите Undo.cmd для выбранного браузера.' }
     if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { throw 'Компьютер входит в домен. Обратитесь к администратору.' }
     # Do not replace existing certificate policies, including registry subkey forms.
     $checkNames = @('CACertificates','CACertificatesWithConstraints','CAPlatformIntegrationEnabled','CADistrustedCertificates','CAHintCertificates','ChromeRootStoreEnabled','CACertificateManagementAllowed')
-    foreach ($path in @($regPath,'HKLM:\Software\Policies\Google\Chrome','HKLM:\Software\WOW6432Node\Policies\Google\Chrome')) {
+    foreach ($path in @($regPath,("HKLM:\$subpath"),("HKLM:\Software\WOW6432Node\Policies\" + $target[0]))) {
         foreach ($p in @($path, (Join-Path $path 'Recommended'))) {
             foreach ($n in $checkNames) {
                 if ($null -ne (Read-Value $p $n) -or (Test-Path -LiteralPath (Join-Path $p $n))) { throw "Обнаружена существующая политика $n. Изменения не внесены." }
             }
         }
     }
-    Write-Host 'SecurityLab CA Limiter - предварительная версия' -ForegroundColor Cyan
-    Write-Host 'Настройка применяется к Chrome текущего пользователя, а не ко всей Windows.'
-    Write-Host 'ВНИМАНИЕ: Chrome перестанет использовать ВСЕ дополнительные системные CA,'
+    Write-Host "SecurityLab CA Limiter $version / $Browser" -ForegroundColor Cyan
+    Write-Host "Настройка применяется к $Browser текущего пользователя Windows."
+    Write-Host "ВНИМАНИЕ: $Browser перестанет использовать ВСЕ дополнительные системные CA,"
     Write-Host 'включая сертификаты антивирусов, локальных серверов и организаций.'
     Write-Host 'Сами сертификаты Windows не удаляются. Другие приложения не защищены.'
-    Write-Host 'Если ранее вручную импортировали CA Минцифры в сам Chrome, удалите такие'
-    Write-Host 'неограниченные записи через chrome://certificate-manager во всех профилях.'
+    if ($Browser -eq 'Edge') { Write-Host 'Microsoft исключает профили с личной учётной записью Microsoft из области этих политик.' }
+    Write-Host 'Проверьте ранее импортированные сертификаты Минцифры в браузере:'
+    Write-Host 'проверьте отсутствие неограниченного доверия во всех профилях.'
     Write-Host 'Не применяйте на корпоративном или управляемом устройстве.'
     Write-Host ''
     $inputDomains = Read-Host 'Домены через пробел (Enter = ru su xn--p1ai)'
-    if ([string]::IsNullOrWhiteSpace($inputDomains)) { $inputDomains = 'ru su xn--p1ai' }
+    if ([string]::IsNullOrWhiteSpace($inputDomains)) { $inputDomains = $config.default_dns -join ' ' }
     $idn = [Globalization.IdnMapping]::new()
     $domains = @($inputDomains.Trim() -split '[\s,;]+' | ForEach-Object {
         $d = $idn.GetAscii($_.TrimEnd('.')).ToLowerInvariant()
@@ -110,7 +104,7 @@ try {
     if ((Read-Host 'Применить настройки? Введите YES для подтверждения') -cne 'YES') { Write-Host 'Отменено. Изменений нет.'; exit 0 }
     $cert = Get-RootCertificate
     if ($cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -lt (Get-Date)) { throw 'Сертификат вне срока действия.' }
-    $entry = @{certificate=[Convert]::ToBase64String($cert.RawData); constraints=@{permitted_dns_names=@($domains); permitted_cidrs=@('192.0.2.1/32','2001:db8::1/128')}}
+    $entry = @{certificate=[Convert]::ToBase64String($cert.RawData); constraints=@{permitted_dns_names=@($domains); permitted_cidrs=@($config.permitted_cidrs)}}
     $json = ConvertTo-Json -InputObject @($entry) -Depth 6 -Compress
     # The affected values did not exist. Record intended values before writing.
     New-Item -Path $stateDir -ItemType Directory -Force | Out-Null
@@ -126,11 +120,11 @@ try {
         throw $msg
     }
     Write-Host 'Политики записаны в реестр. Это НЕ подтверждение фактической защиты.' -ForegroundColor Green
-    Write-Host 'Перезапустите Chrome, откройте chrome://policy, нажмите обновление политик.'
+    Write-Host "Перезапустите $Browser, откройте $($target[2]) и обновите политики."
     Write-Host 'Проверьте статус OK обеих политик и CAPlatformIntegrationEnabled = false.'
-    Write-Host 'В chrome://certificate-manager проверьте отсутствие неограниченного доверия НУЦ.'
-    Write-Host 'Проверьте нужные сайты. При проблемах запустите Undo.cmd.'
-    Open-Policy $chrome
+    Write-Host 'В хранилищах браузера проверьте отсутствие неограниченного доверия НУЦ.'
+    Write-Host 'Проверьте нужные сайты. При проблемах запустите Undo.cmd для выбранного браузера.'
+    if (!$NoOpen) { Open-Policy $chrome }
 } catch {
     Write-Host ('Ошибка: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1

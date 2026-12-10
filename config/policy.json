@@ -1,0 +1,12 @@
+{
+  "sha256": "D26D2D0231B7C39F92CC738512BA54103519E4405D68B5BD703E9788CA8ECF31",
+  "default_dns": [
+    "ru",
+    "su",
+    "xn--p1ai"
+  ],
+  "permitted_cidrs": [
+    "192.0.2.1/32",
+    "2001:db8::1/128"
+  ]
+}
