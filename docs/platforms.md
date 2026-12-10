@@ -28,8 +28,12 @@ python3 -I ca_limiter.py render --platform macos --browser chrome --domain examp
 
 Обновите правила на chrome://policy, edge://policy либо brave://policy. Сверьте статус и значение обеих политик, списки доменов/IP, отпечаток корня и отсутствие неограниченной копии этого корня в настройках сертификатов браузера. Повторите в каждом профиле, для которого требуется ограничение. После отката обе добавленные записи должны исчезнуть после обновления правил.
 
-## Firefox и Safari
+## Firefox
 
-Политики Firefox Certificates / Install и ImportEnterpriseRoots добавляют доверие к корню. В рассмотренной документации Mozilla нет равнозначной настройки, привязывающей установленный корень к списку DNS-суффиксов и IP. Простая установка сертификата даёт более широкое доверие. Для Safari Apple описывает условия доверия SSL по имени хоста в Keychain. Это другой механизм с собственной областью применения. Для него нужны испытания на Mac с несколькими именами, IP и уже установленным корнем. Для этих двух браузеров данная версия не устанавливает правила.
+CA Limiter создаёт отдельный профиль для посещения сайтов, которым нужен корень Минцифры. Доверие распространяется на все сайты этого профиля. [Инструкция для Firefox](../firefox/README.md).
+
+## Safari
+
+Safari использует настройки доверия macOS. Apple предусматривает условия по имени TLS-сервера и приложению. Изоляция доверия именно внутри Safari для этой утилиты пока не подтверждена. [Настройки доверия Apple](https://developer.apple.com/documentation/security/ksectrustsettingsapplication).
 
 [Политики Mozilla](https://mozilla.github.io/policy-templates/#certificates) · [Условия доверия Apple](https://developer.apple.com/documentation/security/ksectrustsettingspolicystring) · [Профили Chrome на macOS](https://support.google.com/chrome/a/answer/7550274) · [Политики Chrome на Linux](https://support.google.com/chrome/a/answer/9027408) · [Brave](https://support.brave.app/hc/en-us/articles/360039248271-Group-Policy) · [Ограничения Edge](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/cacertificateswithconstraints)

@@ -1,6 +1,25 @@
-﻿param([switch]$Undo, [ValidateSet('Chrome','Edge','Brave')][string]$Browser = 'Chrome', [switch]$NoOpen)
+﻿param([switch]$Undo, [ValidateSet('Chrome','Edge','Brave','Firefox')][string]$Browser = 'Chrome', [switch]$NoOpen, [switch]$ChooseBrowser)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+if ($ChooseBrowser -and -not $PSBoundParameters.ContainsKey('Browser')) {
+    Write-Host 'Выберите браузер'
+    Write-Host '1 — Google Chrome    2 — Microsoft Edge    3 — Brave'
+    Write-Host '4 — Firefox (отдельный профиль)    0 — Выход'
+    & "$env:SystemRoot\System32\choice.exe" /C 12340 /N
+    switch ($LASTEXITCODE) {
+        1 { $Browser = 'Chrome' }
+        2 { $Browser = 'Edge' }
+        3 { $Browser = 'Brave' }
+        4 { $Browser = 'Firefox' }
+        5 { exit 0 }
+        0 { exit 0 }
+        default { Write-Host 'Не удалось прочитать выбор браузера.'; exit 1 }
+    }
+}
+if ($Browser -eq 'Firefox') {
+    & (Join-Path $PSScriptRoot 'firefox\Start-Firefox.ps1') -Undo:$Undo -NoOpen:$NoOpen
+    exit $LASTEXITCODE
+}
 $targets = @{
     Chrome = @('Google\Chrome', 'Google\Chrome\Application\chrome.exe', 'chrome://policy', 132)
     Edge   = @('Microsoft\Edge', 'Microsoft\Edge\Application\msedge.exe', 'edge://policy', 133)
@@ -61,7 +80,7 @@ function Get-RootCertificate {
 }
 try {
     if ($Undo) {
-        if (!(Test-Path -LiteralPath $stateFile)) { throw 'Нет данных для отката.' }
+        if (!(Test-Path -LiteralPath $stateFile)) { throw "Нет данных для отката $Browser." }
         $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
         Restore-OwnValues $state
         Write-Host 'Добавленные скриптом параметры удалены. Перезапустите браузер.' -ForegroundColor Green

@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 import plistlib
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ca_limiter as ca
@@ -36,6 +38,29 @@ class PolicyFormats(unittest.TestCase):
         for browser in ca.MAC:
             path = ca.HERE / "profiles" / "macos" / f"{browser}.mobileconfig"
             self.assertEqual(path.read_bytes().replace(b"\r\n", b"\n"), ca.render("macos", browser, ca.policy([])))
+
+    def test_firefox_only_seeds_a_new_confirmed_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "Profile"
+            with patch("builtins.input", return_value="no"):
+                self.assertFalse(ca.firefox_profile(profile, False))
+            self.assertFalse(profile.exists())
+            with self.assertRaises(ValueError):
+                ca.firefox_profile(profile, True)
+            with patch("builtins.input", return_value="YES"):
+                self.assertTrue(ca.firefox_profile(profile, False))
+            database = profile / "cert9.db"
+            self.assertEqual(database.read_bytes(), (ca.HERE / "firefox/cert9.db").read_bytes())
+            self.assertFalse((profile / "key4.db").exists())
+            database.write_bytes(b"changed by Firefox")
+            self.assertTrue(ca.firefox_profile(profile, False))
+            self.assertTrue(ca.firefox_profile(profile, True))
+            self.assertEqual(database.read_bytes(), b"changed by Firefox")
+            unknown = Path(directory) / "OtherProfile"
+            unknown.mkdir()
+            with self.assertRaises(ValueError):
+                ca.firefox_profile(unknown, False)
+            self.assertEqual(list(unknown.iterdir()), [])
 
 
 if __name__ == "__main__":

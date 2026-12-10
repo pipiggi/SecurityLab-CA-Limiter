@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import ssl
+import subprocess
 import sys
 import tempfile
 import time
@@ -155,10 +157,62 @@ def linux_change(browser, data=None):
         os.close(directory_fd)
 
 
+def firefox_profile(profile, undo):
+    marker = "securitylab-profile-v1"
+    if profile.exists():
+        if not (profile / marker).is_file():
+            raise ValueError(f"Directory already belongs to another profile: {profile}")
+        return True
+    if undo:
+        raise ValueError("The separate Firefox profile has not been created.")
+    print("В отдельном профиле Firefox корень Минцифры будет доверен для ВСЕХ сайтов этого профиля.")
+    if input("Создать профиль? Введите YES: ") != "YES":
+        return False
+    config = json.loads((HERE / "config/policy.json").read_text(encoding="utf-8"))
+    seed = (HERE / "firefox/cert9.db").read_bytes()
+    if hashlib.sha256(seed).hexdigest().upper() != config["firefox_seed_sha256"]:
+        raise ValueError("Firefox certificate database SHA-256 mismatch")
+    profile.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=profile.parent) as temp:
+        prepared = Path(temp) / "Profile"
+        prepared.mkdir(mode=0o700)
+        (prepared / "cert9.db").write_bytes(seed)
+        (prepared / marker).touch()
+        prepared.rename(profile)
+    return True
+
+
+def open_firefox(undo):
+    if sys.platform == "darwin":
+        apps = (Path("/Applications"), Path.home() / "Applications")
+        candidates = [app / "Firefox.app/Contents/MacOS/firefox" for app in apps]
+        executable = next((p for p in candidates if p.is_file()), None)
+        base = Path.home() / "Library/Application Support"
+    elif sys.platform == "linux":
+        executable = shutil.which("firefox") or shutil.which("firefox-esr")
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    else:
+        raise ValueError("On Windows, open Setup.cmd or Undo.cmd and select Firefox.")
+    if not executable:
+        raise ValueError("Firefox not found.")
+    profile = base / "SecurityLab-CA-Limiter/Firefox/Profile"
+    if not firefox_profile(profile, undo):
+        return
+    print(f"Отдельный профиль Firefox: {profile}")
+    page = "about:blank"
+    if undo:
+        print("Откройте «Просмотр сертификатов» → «Центры сертификации».")
+        print("Выберите Russian Trusted Root CA и нажмите «Удалить или не доверять».")
+        page = "about:preferences#privacy"
+    subprocess.Popen([executable, "-no-remote", "-profile", str(profile), page])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=(HERE / "VERSION").read_text().strip())
     commands = parser.add_subparsers(dest="action", required=True)
+    firefox = commands.add_parser("firefox", help="Open the separate Firefox profile")
+    firefox.add_argument("--undo", action="store_true", help="Open certificate settings to revoke trust")
     for action in ("render", "install", "undo"):
         cmd = commands.add_parser(action)
         cmd.add_argument("--browser", choices=list(MAC) if action == "render" else list(LINUX), default="chrome")
@@ -170,7 +224,9 @@ def main():
         else:
             cmd.add_argument("--yes", required=True, action="store_true", help="Confirm machine-wide policy change")
     args = parser.parse_args()
-    if args.action == "render":
+    if args.action == "firefox":
+        open_firefox(args.undo)
+    elif args.action == "render":
         result = render(args.platform, args.browser, policy(args.domain))
         with args.output.open("xb") as stream:
             stream.write(result)
@@ -186,5 +242,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, EOFError) as error:
         sys.exit(str(error))
